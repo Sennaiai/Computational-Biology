@@ -7,6 +7,8 @@ on:
       - 'tests/test_assign_population.py'
       - 'tests/test_extract_pcs.py'
       - 'requirements-ci.txt'
+      - 'tests/test_genomic_workflow.py'
+      - '.github/workflows/quality-control.yml'
   push:
     branches: [main]
     paths:
@@ -14,6 +16,8 @@ on:
       - 'tests/test_assign_population.py'
       - 'tests/test_extract_pcs.py'
       - 'requirements-ci.txt'
+      - 'tests/test_genomic_workflow.py'
+      - '.github/workflows/quality-control.yml'
   workflow_dispatch:
 
 permissions:
@@ -22,6 +26,11 @@ permissions:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MPLBACKEND: Agg
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -29,6 +38,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.11'
-      - run: python -m pip install -r requirements-ci.txt
-      - run: python -m ruff check projects/Genomic_Ancestry/scripts tests/test_assign_population.py tests/test_extract_pcs.py
-      - run: python -m pytest tests/test_assign_population.py tests/test_extract_pcs.py
+      - run: python -m pip install -r projects/Genomic_Ancestry/requirements-integration.txt
+      - run: python -m ruff check projects/Genomic_Ancestry/scripts tests/test_assign_population.py tests/test_extract_pcs.py tests/test_genomic_workflow.py
+      - run: python -m pytest tests/test_assign_population.py tests/test_extract_pcs.py tests/test_genomic_workflow.py
+      - name: Run synthetic downstream integration (not CRAM)
+        run: snakemake --snakefile projects/Genomic_Ancestry/Snakefile --directory projects/Genomic_Ancestry --cores 1
+      - name: Save synthetic downstream tables and plots
+        uses: actions/upload-artifact@v4
+        with:
+          name: genomic-downstream-synthetic
+          if-no-files-found: error
+          path: projects/Genomic_Ancestry/output/demo/

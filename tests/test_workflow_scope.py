@@ -29,9 +29,17 @@ class WorkflowScopeTests(unittest.TestCase):
                     for p in triggers
                 )
             )
+            self.assertTrue(
+                any(
+                    fnmatchcase(".github/workflows/quality-control.yml", p)
+                    for p in triggers
+                )
+            )
+            self.assertTrue(
+                any(fnmatchcase("tests/test_genomic_workflow.py", p) for p in triggers)
+            )
             for changed in (
                 "projects/modeling/crispr_cas9/src/crispr_kinetics/kinetics.py",
-                ".github/workflows/quality-control.yml",
                 "tests/test_workflow_scope.py",
                 "README.md",
             ):

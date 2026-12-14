@@ -1,0 +1,7 @@
+# Default fresh-clone run: invented observations, no CRAM or downloads.
+mode: downstream
+samples: config/samples.tsv
+output_dir: output/demo
+references:
+  pcs: fixtures/synthetic/reference.V
+  populations: fixtures/synthetic/populations.txt
