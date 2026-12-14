@@ -1,0 +1,9 @@
+# Replace every path with an authorized, matching local input.
+mode: cram
+samples: config/samples.cram.example.tsv
+output_dir: output/cram
+references:
+  fasta: /path/to/matching/GRCh38.fa
+  svd_prefix: /path/to/compatible/1000g.phase3.100k.b38.vcf.gz.dat
+  pcs: /path/to/matching-panel/reference_pcs.tsv
+  populations: /path/to/compatible/reference_populations.txt

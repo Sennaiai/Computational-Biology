@@ -1,6 +1,7 @@
 data/
 output/
 .snakemake/
+.mplcache/
 *.selfSM
 *.Ancestry
 *.png
@@ -9,6 +10,15 @@ output/
 *.vcf.gz
 *.cram
 *.bam
+*.crai
+*.bai
 *.log
 *.idx
-
+config/local*.yaml
+config/local*.tsv
+# Only the explicitly invented examples are publishable inputs.
+!config/samples.tsv
+!config/samples.cram.example.tsv
+!fixtures/synthetic/*.selfSM
+!fixtures/synthetic/*.Ancestry
+!fixtures/synthetic/expected/*.tsv

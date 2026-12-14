@@ -1,0 +1,3 @@
+sample	ancestry	selfsm
+demo_a	fixtures/synthetic/demo_a.Ancestry	fixtures/synthetic/demo_a.selfSM
+demo_b	fixtures/synthetic/demo_b.Ancestry	fixtures/synthetic/demo_b.selfSM

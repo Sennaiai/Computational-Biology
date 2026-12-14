@@ -5,12 +5,13 @@ channels:
   - defaults
 dependencies:
   - python=3.11
+  - snakemake=8.30.0
+  - pandas=2.2.3
+  - numpy=2.2.6
+  - scikit-learn=1.7.2
+  - matplotlib=3.10.7
+  - pillow=11.3.0
   - pytest=8.4.2
   - ruff=0.14.6
-  - snakemake
-  - pandas
-  - numpy
-  - scikit-learn
-  - matplotlib
-  - verifybamid2
-  - samtools
+  - verifybamid2=2.1.0
+  - samtools=1.21

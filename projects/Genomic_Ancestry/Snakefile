@@ -1,160 +1,82 @@
-##############################
-# Snakefile – Genomic_Ancestry
-##############################
+"""Synthetic downstream integration by default; explicitly configured CRAM mode."""
+from pathlib import Path
+import sys
 
-import os
+PROJECT = Path(workflow.basedir)
+sys.path.insert(0, str(PROJECT / "scripts"))
+from workflow_config import load_settings
 
-# CONFIG
+configfile: str(PROJECT / "config/config.yaml")
 
-# List of samples in run
-SAMPLES = [
-    "HGDP00082",
-    "HGDP00450",
-    # add more sample IDs if needed
-]
-
-# Paths to 1000G SVD / population resources
-SVD_PREFIX    = "data/1000G/1000g.phase3.100k.b38.vcf.gz.dat"
-REF_V         = SVD_PREFIX + ".V"
-REF_POP_FILE  = "data/1000G/1000G_reference_populations.txt"
-
-# Reference FASTA for VerifyBamID2
-REF_FASTA = "data/reference/GRCh38_full_analysis_set_plus_decoy_hla.fa"
-
-
-
-# RULE: all (final targets)
+SETTINGS = load_settings(config, PROJECT)
+SAMPLES = list(SETTINGS["samples"])
+OUT = SETTINGS["output"]
 
 rule all:
-    """
-    Final outputs of the ancestry / contamination pipeline.
-    """
     input:
-        # contamination summary
-        "output/final/Contamination.txt",
-        # ancestry PCs
-        "output/ancestry/reference_pcs.tsv",
-        "output/ancestry/study_pcs.tsv",
-        # population assignment for study samples
-        "output/final/Populations.txt",
-        # PCA plots
-        "output/plots/PC1_PC2.png",
-        "output/plots/PC2_PC3.png",
-        "output/plots/PC3_PC4.png",
-        "output/plots/PC1_PC2_PC3.png",
+        f"{OUT}/final/Contamination.txt",
+        f"{OUT}/ancestry/reference_pcs.tsv",
+        f"{OUT}/ancestry/study_pcs.tsv",
+        f"{OUT}/final/Populations.txt",
+        expand(f"{OUT}/plots/{{plot}}.png", plot=["PC1_PC2", "PC2_PC3", "PC3_PC4", "PC1_PC2_PC3"])
 
+if SETTINGS["mode"] == "cram":
+    rule verify_bamid:
+        input:
+            cram=lambda w: SETTINGS["samples"][w.sample]["cram"],
+            crai=lambda w: SETTINGS["samples"][w.sample]["cram"] + ".crai",
+            ref=SETTINGS["fasta"],
+            fai=SETTINGS["fasta_index"],
+            svd=SETTINGS["svd_files"]
+        output:
+            selfsm=f"{OUT}/verifybamid/{{sample}}.selfSM",
+            ancestry=f"{OUT}/verifybamid/{{sample}}.Ancestry"
+        params:
+            script=str(PROJECT / "scripts/run_verifybamid.sh"),
+            svd=SETTINGS["svd_prefix"],
+            prefix=lambda w: f"{OUT}/verifybamid/{w.sample}"
+        threads: 1
+        shell:
+            "bash {params.script:q} {input.cram:q} {input.ref:q} {params.svd:q} {params.prefix:q}"
 
-
-# RULE: verify_bamid
-
-rule verify_bamid:
-    """
-    Run VerifyBamID2 for each sample to estimate contamination and PCs.
-    Produces:
-      output/verifybamid/{sample}.selfSM
-      output/verifybamid/{sample}.Ancestry
-    """
-    input:
-        cram = "data/input_crams/{sample}.GRCh38.low_coverage.cram",
-        ref  = REF_FASTA
-    output:
-        "output/verifybamid/{sample}.selfSM",
-        "output/verifybamid/{sample}.Ancestry"
-    threads: 4
-    shell:
-        r"""
-        bash scripts/run_verifybamid.sh {input.cram} {input.ref} {wildcards.sample}
-        """
-
-
-
-
-# RULE: contamination_table  (scripts/parse_contamination.py)
-
+    ANCESTRY = expand(f"{OUT}/verifybamid/{{sample}}.Ancestry", sample=SAMPLES)
+    SELFSM = expand(f"{OUT}/verifybamid/{{sample}}.selfSM", sample=SAMPLES)
+else:
+    ANCESTRY = [SETTINGS["samples"][sample]["ancestry"] for sample in SAMPLES]
+    SELFSM = [SETTINGS["samples"][sample]["selfsm"] for sample in SAMPLES]
 
 rule contamination_table:
-    """
-    Combine all *.selfSM files into a contamination summary table.
-    """
-    input:
-        expand("output/verifybamid/{sample}.selfSM", sample=SAMPLES)
-    output:
-        "output/final/Contamination.txt"
-    script:
-        "scripts/parse_contamination.py"
-    # parse_contamination.py uses:
-    #   input_files = list(snakemake.input)
-    #   out_file   = snakemake.output[0]
-
-
-# RULE: extract_pcs  (scripts/extract_pcs.py as CLI)
+    input: SELFSM
+    output: f"{OUT}/final/Contamination.txt"
+    script: "scripts/parse_contamination.py"
 
 rule extract_pcs:
-    """
-    Extract PCs for reference and study samples and save them as TSV.
-    Uses scripts/extract_pcs.py as a normal CLI tool.
-    """
     input:
-        v        = REF_V,
-        popfile  = REF_POP_FILE,
-        ancestry = expand(
-            "output/verifybamid/{sample}.Ancestry",
-            sample=SAMPLES,
-        )
+        v=SETTINGS["reference_v"],
+        popfile=SETTINGS["populations"],
+        ancestry=ANCESTRY
     output:
-        ref   = "output/ancestry/reference_pcs.tsv",
-        study = "output/ancestry/study_pcs.tsv"
+        ref=f"{OUT}/ancestry/reference_pcs.tsv",
+        study=f"{OUT}/ancestry/study_pcs.tsv"
+    params:
+        script=str(PROJECT / "scripts/extract_pcs.py")
     shell:
-        r"""
-        python scripts/extract_pcs.py \
-            {input.v} \
-            {input.popfile} \
-            {output.ref} \
-            {output.study} \
-            {input.ancestry}
-        """
-
-
-
-# RULE: assign_population  (scripts/assign_population.py)
-
+        "python {params.script:q} {input.v:q} {input.popfile:q} {output.ref:q} {output.study:q} {input.ancestry:q}"
 
 rule assign_population:
-    """
-    Assign populations to study samples using K-nearest neighbors (KNN) in PC space.
-    """
     input:
-        pcs = "output/ancestry/study_pcs.tsv",
-        ref = "output/ancestry/reference_pcs.tsv"
-    output:
-        "output/final/Populations.txt"
-    script:
-        "scripts/assign_population.py"
-    # scripts/assign_population.py expects:
-    #   snakemake.input.pcs
-    #   snakemake.input.ref
-    #   snakemake.output[0]
-
-
-
-# RULE: plot_pcs  (scripts/plot_pcs.py)
-
+        pcs=f"{OUT}/ancestry/study_pcs.tsv",
+        ref=f"{OUT}/ancestry/reference_pcs.tsv"
+    output: f"{OUT}/final/Populations.txt"
+    script: "scripts/assign_population.py"
 
 rule plot_pcs:
-    """
-    Generate 2D and 3D PCA plots of reference + study samples.
-    """
     input:
-        pcs = "output/ancestry/study_pcs.tsv",
-        ref = "output/ancestry/reference_pcs.tsv"
+        pcs=f"{OUT}/ancestry/study_pcs.tsv",
+        ref=f"{OUT}/ancestry/reference_pcs.tsv"
     output:
-        "output/plots/PC1_PC2.png",
-        "output/plots/PC2_PC3.png",
-        "output/plots/PC3_PC4.png",
-        "output/plots/PC1_PC2_PC3.png"
-    script:
-        "scripts/plot_pcs.py"
-    # scripts/plot_pcs.py expects:
-    #   snakemake.input.pcs
-    #   snakemake.input.ref
-    #   snakemake.output (list of 4 pngs)
+        f"{OUT}/plots/PC1_PC2.png",
+        f"{OUT}/plots/PC2_PC3.png",
+        f"{OUT}/plots/PC3_PC4.png",
+        f"{OUT}/plots/PC1_PC2_PC3.png"
+    script: "scripts/plot_pcs.py"

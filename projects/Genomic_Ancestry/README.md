@@ -1,98 +1,111 @@
-## Genomic Ancestry Inference Pipeline
+# Genomic ancestry workflow
 
-This repository implements a fully automated, end-to-end genomic ancestry inference pipeline built using **Snakemake**. The workflow is designed for reproducible and scalable population assignment in human genomic datasets, particularly for low-coverage sequencing data.
+A configurable Snakemake workflow for contamination summaries, reference-PC
+alignment, population assignment and PCA plots. The default fresh-clone run is a
+**synthetic downstream integration test**: it starts from fabricated
+VerifyBamID2-style `.selfSM` and `.Ancestry` files, not CRAM. It neither executes
+VerifyBamID2 nor establishes performance on a genomic cohort.
 
-The pipeline integrates contamination assessment, principal component analysis (PCA) extraction, and ancestry classification using **1000 Genomes reference populations**, providing a unified framework for ancestry inference suitable for large-scale genomic studies.
+## Run the synthetic example from a fresh clone
 
----
-
-## Workflow Overview
-
-The pipeline executes the following major stages:
-
-1. **Reference Genome Preparation**
-   Indexing the GRCh38 reference genome to support downstream alignment-based analyses.
-
-2. **Contamination Assessment and PCA Estimation**
-   Running **VerifyBamID2** on each input CRAM file to estimate sample contamination and extract ancestry-informative principal components.
-
-3. **PCA Standardization**
-   Parsing VerifyBamID2 outputs and harmonizing PCA coordinates across samples.
-
-4. **Reference Population Integration**
-   Extracting and harmonizing PCA coordinates from the 1000 Genomes reference panel.
-
-5. **Ancestry Assignment**
-   Training a **k-nearest neighbors (KNN)** classifier on reference population PCs and assigning ancestry labels to study samples.
-
-6. **Visualization and Reporting**
-   Generating PCA plots and summary tables for downstream interpretation and quality control.
-
-All steps are orchestrated through **Snakemake**, ensuring reproducibility, modular execution, and transparent dependency tracking.
-
----
-
-## Inputs
-
-The workflow requires the following inputs:
-
-* Low-coverage CRAM files (e.g., HGDP or cohort samples)
-* GRCh38 reference genome with associated index files
-* 1000 Genomes population metadata table
-* 1000 Genomes PCA matrix (`.V`) compatible with VerifyBamID2
-
-Sample configuration is managed through:
-
-```
-config/samples.tsv
-```
-
----
-
-## Outputs
-
-The pipeline produces a comprehensive set of analysis-ready outputs, including:
-
-* VerifyBamID2 contamination metrics (`*.selfSM` and summary tables)
-* Per-sample PCA coordinates extracted from ancestry outputs
-* Harmonized reference PCA table with population labels
-* Predicted ancestry labels for study samples
-* PCA visualization plots (PC1–PC4 combinations)
-* Final summary tables integrating contamination and ancestry results
-
-These outputs support both quality control and downstream population genetics analysis.
-
----
-
-## Reproducibility
-
-Software and local test dependencies are defined in `environment.yml`. From the repository root, create and activate the environment, then run the test suite and lint checks:
+Python 3.11; no genomic downloads, reference genome, credentials or VerifyBamID2
+installation are needed for this mode:
 
 ```bash
-conda env create -f projects/Genomic_Ancestry/environment.yml
-conda activate genomics-env
-pytest
-ruff check .
+git clone https://github.com/Sennaiai/Computational-Biology.git
+cd Computational-Biology
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r projects/Genomic_Ancestry/requirements-integration.txt
+snakemake --snakefile projects/Genomic_Ancestry/Snakefile --directory projects/Genomic_Ancestry --cores 1
+python -m pytest tests/test_extract_pcs.py tests/test_assign_population.py tests/test_genomic_workflow.py
 ```
 
-To run the ancestry workflow, make sure the required CRAM files, reference genome, and 1000 Genomes files are in the locations expected by the `Snakefile`, then run it from the project directory:
+`config/config.yaml` selects `mode: downstream`, the real checked-in
+`config/samples.tsv`, synthetic reference coordinates and `output/demo/`.
+Manifest columns are `sample`, `ancestry`, `selfsm`; use unique IDs matching the
+IDs in the input files. Paths in configuration and manifests are relative to this
+project directory, or absolute. Outputs are relative to Snakemake's working
+directory. A second invocation must report no work to do.
+
+## Expected downstream outputs
+
+| Output under `output/demo/` | Expected synthetic result |
+| --- | --- |
+| `final/Contamination.txt` | demo_a: FREEMIX 0.01; demo_b: 0.02 |
+| `ancestry/reference_pcs.tsv` | 10 invented reference rows, aligned by ID despite shuffled input |
+| `ancestry/study_pcs.tsv` | Two study rows with four PCs each |
+| `final/Populations.txt` | demo_a → DEMO_A; demo_b → DEMO_B |
+| `plots/PC1_PC2.png`, `PC2_PC3.png`, `PC3_PC4.png`, `PC1_PC2_PC3.png` | Two separated reference clouds with study samples |
+
+All four expected tables and the expected plot list are in
+[`fixtures/synthetic/expected/`](fixtures/synthetic/expected/). Integration tests
+invoke the actual Snakemake DAG from a clean project copy, compare tables within
+1e-12 numeric tolerance, decode every plot and verify that a rerun is a no-op.
+CI uploads the generated tables and plots. These file-format examples contain no
+real individuals or biological measurements. Synthetic tests verify orchestration
+and parsing, not ancestry-inference accuracy. See the [fixture description](fixtures/synthetic/README.md).
+
+## Configure a CRAM run with authorized inputs
+
+This is a separate, opt-in mode. **No CRAM-to-results run is validated by this
+repository's downstream test.** Install the additional bioinformatics tools with
+`conda env create -f projects/Genomic_Ancestry/environment.yml`, then activate
+`genomics-env`. This Conda environment is a declared tool specification; the
+recorded local integration uses the pip environment above.
+
+Copy `config/cram.example.yaml` to `config/local.cram.yaml` and
+`config/samples.cram.example.tsv` to `config/local.samples.tsv`. Set the YAML's
+`samples` field to `config/local.samples.tsv`, replace all placeholders, and use:
 
 ```bash
-cd projects/Genomic_Ancestry
-snakemake --cores 4
+snakemake --snakefile projects/Genomic_Ancestry/Snakefile --directory projects/Genomic_Ancestry --cores 1 \
+  --configfile projects/Genomic_Ancestry/config/local.cram.yaml --dry-run
+snakemake --snakefile projects/Genomic_Ancestry/Snakefile --directory projects/Genomic_Ancestry --cores 4 \
+  --configfile projects/Genomic_Ancestry/config/local.cram.yaml
 ```
 
-All core data-processing logic is encapsulated in the `scripts/` directory, enabling transparent inspection and modification of each analytical step.
+Supply and document these inputs locally; the workflow does not download,
+construct or establish compatibility of real reference resources:
 
----
+- **Manifest:** `sample`, `cram`; unique IDs using letters, digits, `_` or `-`.
+  Supply a matching `.cram.crai` for each CRAM (create with `samtools index`).
+- **FASTA and `.fai`:** the exact reference assembly/contig naming used for CRAM
+  encoding and the SVD marker panel. Create the index with `samtools faidx` if
+  absent; reference indexing is a prerequisite, not a workflow stage.
+- **VerifyBamID2 SVD bundle:** one compatible prefix with `.mu`, `.UD`, `.bed`
+  from the same build/panel. The separate `references.pcs` input is not a
+  substitute for these marker/loading files.
+  The wrapper forwards `references.svd_prefix` and uses four PCs. See the
+  [VerifyBamID2 project](https://github.com/Griffan/VerifyBamID) for reference
+  bundle formats and supported preparations; select resources compatible with
+  the installed tool rather than relabeling files from another build.
+- **Reference PCs:** `references.pcs` must contain reference-sample coordinates
+  in the same four-component coordinate system and scaling as the sample
+  `.Ancestry` outputs. Obtain these from matching panel preparation, with
+  explicit source sample IDs/order. The usual VerifyBamID2 resource bundle
+  does not necessarily supply this sample-coordinate table. This workflow
+  does not construct it from a FASTA or assume an unrelated PCA matrix matches.
+- **Population labels:** a whitespace-separated, headerless `ID POPULATION`
+  table for exactly the `.V` reference samples. ID-prefixed `.V` files are
+  aligned by ID; four-numeric-column `.V` files require labels in the exact same
+  row order. Document how IDs/order were obtained from the bundle's source.
+- **Provenance:** record the download URLs, assembly, panel release, source
+  sample-ID order, checksums, tool version and local preparation commands before
+  interpreting results. No real bundle or sample files are redistributed here.
 
-## Adaptability
+The workflow fails early on absent paths, missing required indexes, duplicate or
+unsafe sample IDs, or missing SVD bundle components. It does not detect every
+biological mismatch. VerifyBamID2 runs only in `mode: cram`; output prefixes and
+all reference paths come from configuration. Local configuration, data and
+outputs are ignored by Git. Do not commit genomic records or credentials.
 
-The workflow is modular by design and can be readily extended to:
+## Scope
 
-* Alternative reference panels (e.g., gnomAD, TOPMed)
-* Additional principal components
-* Different ancestry classifiers
-* Expanded quality control metrics
-
-This makes the pipeline suitable for both research and clinical genomics applications.
+Implemented and tested here: downstream table processing, ID alignment,
+classification on invented PCs, plotting and Snakemake integration. Not
+established: CRAM/VerifyBamID2 integration, reference-build compatibility on real
+inputs, cohort accuracy or clinical suitability. DESeq2/RNA-seq is not part of
+this ancestry workflow; this repository contains no reproducible RNA-seq
+example. See [VALIDATION.md](VALIDATION.md) for execution evidence and remaining
+checks.
